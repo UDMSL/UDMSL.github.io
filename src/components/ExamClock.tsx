@@ -25,7 +25,6 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: bo
   const lightsRef = useRef<SVGGElement>(null)
   const hoursRef = useRef<SVGGElement>(null)
   const glowId = useId()
-  const faceId = useId()
   const digitalRef = useRef<HTMLSpanElement>(null)
   const secondRef = useRef<SVGGElement>(null)
   const periodRef = useRef<HTMLSpanElement>(null)
@@ -77,17 +76,12 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: bo
     <div className="exam-clock-face" role="img" aria-label="현재 시의 숫자가 빛나고 분의 빛이 시계 방향으로 채워지는 시계. 바깥쪽 작은 원이 매초 이동하며 중앙에 시·분·초를 표시합니다.">
       <svg viewBox="0 0 400 400" aria-hidden="true">
         <defs>
-          <radialGradient id={faceId}>
-            <stop offset="0%" stopColor="#101010" />
-            <stop offset="78%" stopColor="#090909" />
-            <stop offset="100%" stopColor="#050505" />
-          </radialGradient>
           <filter id={glowId} x="-30%" y="-30%" width="160%" height="160%" colorInterpolationFilters="sRGB">
             <feGaussianBlur stdDeviation="0.8" />
             <feMerge><feMergeNode /><feMergeNode in="SourceGraphic" /></feMerge>
           </filter>
         </defs>
-        <circle cx="200" cy="200" r="195" fill={`url(#${faceId})`} stroke="#333333" strokeWidth="1" />
+        <circle cx="200" cy="200" r="195" fill="#000000" stroke="#333333" strokeWidth="1" />
         <circle cx="200" cy="200" r="191" fill="none" stroke="#181818" />
         {Array.from({ length: 60 }, (_, i) => (
           <line key={i} x1="200" y1="17" x2="200" y2={i % 5 === 0 ? 30 : 27}

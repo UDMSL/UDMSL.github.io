@@ -60,7 +60,7 @@ const Layout = ({ children }: LayoutProps) => {
         document.addEventListener('keydown', closeOnEscape);
         return () => document.removeEventListener('keydown', closeOnEscape);
     }, [mobileMenuOpen]);
-    return (<div data-palette={isClockPage ? undefined : palette} data-mode={isClockPage ? undefined : mode} className={`site-shell min-h-screen flex flex-col bg-white text-gray-900 ${isClockPage ? 'exam-clock-layout' : ''}`}>
+    return (<div data-palette={palette} data-mode={mode} className={`site-shell min-h-screen flex flex-col bg-white text-gray-900 ${isClockPage ? 'exam-clock-layout' : ''}`}>
       <a href="#main-content" onClick={(event) => {
             event.preventDefault();
             document.getElementById('main-content')?.focus();

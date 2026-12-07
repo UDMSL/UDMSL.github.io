@@ -1,7 +1,8 @@
 .exam-clock-page,
 .exam-clock-page * { box-sizing: border-box; }
 .exam-clock-page {
-  --clock-bg: #050505;
+  --clock-bg: #000000;
+  color-scheme: dark;
   min-height: 100svh;
   height: 100dvh;
   background: var(--clock-bg);
@@ -13,7 +14,7 @@
   -webkit-font-smoothing: antialiased;
 }
 .exam-clock-page button { font: inherit; cursor: pointer; }
-.exam-clock-layout { background: #050505; }
+.site-shell.exam-clock-layout[data-palette] { background: #000000; }
 .exam-clock-layout .exam-clock-page { height: calc(100dvh - 64px); min-height: calc(100svh - 64px); }
 .exam-clock-layout:has(.exam-clock-page.is-fullscreen) > nav { display: none; }
 .exam-clock-layout .exam-clock-page.is-fullscreen { height: 100dvh; min-height: 100svh; }
