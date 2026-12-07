@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { TIME_API_URL, parseTimeApi, compensateTimeSample, type TimeSample } from '../utils/timeApi'
+import { TIME_API_URL, TIME_API_TIMEOUT_MS, parseTimeApi, compensateTimeSample, type TimeSample } from '../utils/timeApi'
 
 type SyncState = { status: 'syncing' | 'synced' | 'holdover' | 'error'; roundTripMs?: number; message?: string }
 const MAX_HOLDOVER_MS = 15 * 60 * 1000
@@ -29,7 +29,7 @@ export const useNetworkTime = () => {
       // Prefer the shortest of three round trips to reduce TLS/queueing bias.
       for (let index = 0; index < 3 && !cancelled; index++) {
         controller = new AbortController()
-        const timeout = window.setTimeout(() => controller?.abort(), 5000)
+        const timeout = window.setTimeout(() => controller?.abort(), TIME_API_TIMEOUT_MS)
         const sent = performance.now()
         try {
           const response = await fetch(TIME_API_URL, { cache: 'no-store', signal: controller.signal })
@@ -40,15 +40,15 @@ export const useNetworkTime = () => {
           const sample = compensateTimeSample(parseTimeApi(data), sent, received)
           if (!best || sample.roundTripMs < best.roundTripMs) {
             best = sample
+            // Start immediately; later samples may improve the same anchor.
+            anchor.current = sample
+            setState({ status: 'synced', roundTripMs: sample.roundTripMs })
           }
         } catch {
           // Retain a valid sample from this batch or the last successful sync.
         } finally { clearTimeout(timeout) }
       }
-      if (!cancelled && best) {
-        anchor.current = best
-        setState({ status: 'synced', roundTripMs: best.roundTripMs })
-      } else if (!cancelled) {
+      if (!cancelled && !best) {
         const usable = now() !== null
         setState({ status: usable ? 'holdover' : 'error', message: usable
           ? 'TimeAPI.io 재동기화 실패 · 마지막 동기화 시각으로 진행 중 (최대 15분)'

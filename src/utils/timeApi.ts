@@ -1,3 +1,4 @@
+export const TIME_API_TIMEOUT_MS = 15000
 export const TIME_API_URL = 'https://timeapi.io/api/time/current/zone?timeZone=UTC'
 
 // TimeAPI's dateTime has no offset. Parse only the explicitly requested UTC zone.
@@ -23,7 +24,7 @@ export const parseTimeApi = (data: unknown): number => {
 export type TimeSample = { serverTimeMs: number; monoMs: number; roundTripMs: number }
 export const compensateTimeSample = (epoch: number, sent: number, received: number): TimeSample => {
   const roundTripMs = received - sent
-  if (!Number.isFinite(epoch) || !Number.isFinite(roundTripMs) || roundTripMs < 0 || roundTripMs > 5000) {
+  if (!Number.isFinite(epoch) || !Number.isFinite(roundTripMs) || roundTripMs < 0 || roundTripMs > TIME_API_TIMEOUT_MS) {
     throw new Error('Time response too slow or invalid')
   }
   // Approximation: HTTPS exposes no separate server receive/transmit timestamps.

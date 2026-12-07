@@ -7,7 +7,7 @@ import ts from 'typescript'
 
 const source = await readFile(new URL('../src/utils/timeApi.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } })
-const { parseTimeApi, compensateTimeSample } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+const { TIME_API_TIMEOUT_MS, parseTimeApi, compensateTimeSample } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 const data = { year: 2026, month: 10, day: 23, hour: 7, minute: 30, seconds: 37, milliSeconds: 669, dateTime: '2026-10-23T07:30:37.6695197', timeZone: 'UTC' }
 
 test('offsetless UTC and submillisecond decimals parse independently of device timezone', () => {
@@ -26,12 +26,12 @@ test('half RTT correction stays anchored to monotonic receive time', () => {
   const sample = compensateTimeSample(epoch, 1000, 1310)
   assert.deepEqual(sample, { serverTimeMs: epoch + 155, monoMs: 1310, roundTripMs: 310 })
   assert.equal(sample.serverTimeMs + (2310 - sample.monoMs), epoch + 1155)
-  for (const received of [999, 6001, NaN, Infinity]) assert.throws(() => compensateTimeSample(epoch, 1000, received))
+  for (const received of [999, 1000 + TIME_API_TIMEOUT_MS + 1, NaN, Infinity]) assert.throws(() => compensateTimeSample(epoch, 1000, received))
 })
 
 const hookSource = await readFile(new URL('../src/hooks/useNetworkTime.ts', import.meta.url), 'utf8')
 const hookJs = ts.transpileModule(hookSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const createHook = new Function('useCallback', 'useEffect', 'useRef', 'useState', 'TIME_API_URL', 'parseTimeApi', 'compensateTimeSample', 'window', 'document', 'performance', 'fetch',
+const createHook = new Function('useCallback', 'useEffect', 'useRef', 'useState', 'TIME_API_URL', 'TIME_API_TIMEOUT_MS', 'parseTimeApi', 'compensateTimeSample', 'window', 'document', 'performance', 'fetch',
   hookJs.replace(/^import .*$/gm, '').replace('export const useNetworkTime', 'const useNetworkTime') + '\nreturn useNetworkTime')
 const harness = (responses) => {
   let mono = 1000
@@ -40,20 +40,22 @@ const harness = (responses) => {
   let stateIndex = 0
   const states = []
   const queue = [...responses]
+  const timeouts = []
   const hook = createHook((fn) => fn, (fn) => { effect = fn }, (value) => ({ current: value }), (initial) => {
     const index = stateIndex++
     states[index] = initial
     return [initial, (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next }]
-  }, 'https://timeapi.io/test', parseTimeApi, compensateTimeSample,
-  { setTimeout: () => 0, setInterval: (fn) => { interval = fn; return 0 }, addEventListener() {}, removeEventListener() {} },
+  }, 'https://timeapi.io/test', TIME_API_TIMEOUT_MS, parseTimeApi, compensateTimeSample,
+  { setTimeout: (_fn, delay) => { timeouts.push(delay); return 0 }, setInterval: (fn) => { interval = fn; return 0 }, addEventListener() {}, removeEventListener() {} },
   { hidden: false, addEventListener() {}, removeEventListener() {} }, { now: () => mono }, async () => {
     const response = queue.shift()
+    if (response?.wait) await response.wait
     mono += response?.duration || 10
     if (!response || response.error) throw new Error('offline')
     return { ok: true, headers: new Map(), json: async () => data }
   })()
   const cleanup = effect()
-  return { hook, state: () => states[0], advance: (ms) => { mono += ms }, tick: () => interval(), cleanup }
+  return { hook, timeouts, state: () => states[0], advance: (ms) => { mono += ms }, tick: () => interval(), cleanup }
 }
 
 test('selects the fastest sample and retains it through outages, then expires after 15 minutes', async () => {
@@ -83,4 +85,27 @@ test('initial outage never substitutes device time; cancelled requests cannot pu
   cancelled.cleanup()
   await setImmediate()
   assert.equal(cancelled.hook.now(), null)
+})
+
+
+test('accepts TimeAPI responses slower than five seconds within the request timeout', async () => {
+  const clock = harness([{ duration: 8200 }, { duration: 6000 }, { duration: 7000 }])
+  await setImmediate()
+  try {
+    assert.equal(clock.state().status, 'synced')
+    assert.equal(clock.state().roundTripMs, 6000)
+    assert.ok(clock.hook.now() !== null)
+    assert.equal(clock.timeouts[0], 15000)
+  } finally { clock.cleanup() }
+})
+
+test('starts from the first valid sample without waiting for the remaining requests', async () => {
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const clock = harness([{ duration: 300 }, { wait: pending, duration: 500 }, { duration: 400 }])
+  await setImmediate()
+  try {
+    assert.equal(clock.state().status, 'synced')
+    assert.ok(clock.hook.now() !== null)
+  } finally { clock.cleanup(); release(); await setImmediate() }
 })
