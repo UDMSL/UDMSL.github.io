@@ -8,7 +8,7 @@ GET /api/time returns JSON with source=cloudflare-worker, timeZone=UTC, received
 
 ## Time correction
 
-The browser records monotonic send/receive times. It computes networkDelay = browser RTT - (sentTimeMs - receivedTimeMs), then anchors serverTimeMs = sentTimeMs + networkDelay/2 at browser receive time. It starts from the first valid response and prefers the shortest networkDelay from three samples. It resynchronizes every minute and after visibility/network recovery. Failed synchronization never silently uses the device wall clock.
+The browser records monotonic send/receive times. It computes networkDelay = browser RTT - (sentTimeMs - receivedTimeMs), then anchors serverTimeMs = sentTimeMs + networkDelay/2 at browser receive time. It starts from the first valid response and prefers the shortest networkDelay from three samples. It synchronizes only on page entry (three samples) or explicit manual resynchronization. There are no periodic, visibility or network-recovery requests. The clock continues from the last successful monotonic anchor without a 15-minute expiry. Failed synchronization never silently uses the device wall clock.
 
 The correction assumes approximately symmetric network delays. Worker Date.now() is the last I/O timestamp and may remain frozen during handler execution; the two fields must not be interpreted as high-resolution CPU measurements. Source clock error, event queueing, path asymmetry, rendering delays and background suspension remain. Worker clock is not a certified KRISS/NTP time source.
 

@@ -6,7 +6,6 @@ import { WORKER_TIME_API_URL, WORKER_TIME_TIMEOUT_MS, parseWorkerTime, compensat
 const source = WORKER_TIME_API_URL ? 'Cloudflare Worker' : 'TimeAPI.io'
 
 type SyncState = { status: 'syncing' | 'synced' | 'holdover' | 'error'; roundTripMs?: number; message?: string }
-const MAX_HOLDOVER_MS = 15 * 60 * 1000
 
 export const useNetworkTime = () => {
   const anchor = useRef<TimeSample | null>(null)
@@ -17,7 +16,7 @@ export const useNetworkTime = () => {
     const current = anchor.current
     if (!current) return null
     const elapsed = performance.now() - current.monoMs
-    if (elapsed > MAX_HOLDOVER_MS || elapsed < 0) return null
+    if (!Number.isFinite(elapsed) || elapsed < 0) return null
     return current.serverTimeMs + elapsed
   }, [])
 
@@ -57,22 +56,15 @@ export const useNetworkTime = () => {
       if (!cancelled && !best) {
         const usable = now() !== null
         setState({ status: usable ? 'holdover' : 'error', message: usable
-          ? `${source} 재동기화 실패 · 마지막 동기화 시각으로 진행 중 (최대 15분)`
+          ? `${source} 재동기화 실패 · 마지막 동기화 시각으로 진행 중`
           : `${source} 연결 실패 · 재동기화를 눌러 주세요.` })
       }
       busy = false
     }
-    const onVisible = () => { if (!document.hidden) void sync() }
     void sync()
-    const timer = window.setInterval(() => { if (!document.hidden) void sync() }, 60000)
-    document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('online', onVisible)
     return () => {
       cancelled = true
       controller?.abort()
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('online', onVisible)
     }
   }, [retry, now])
 

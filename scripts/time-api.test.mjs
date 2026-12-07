@@ -41,7 +41,7 @@ const createHook = new Function('useCallback', 'useEffect', 'useRef', 'useState'
 const harness = (responses, worker = false) => {
   let mono = 1000
   let effect
-  let interval
+  const automaticTriggers = []
   let stateIndex = 0
   const states = []
   const queue = [...responses]
@@ -53,8 +53,8 @@ const harness = (responses, worker = false) => {
     return [initial, (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next }]
   }, 'https://timeapi.io/test', TIME_API_TIMEOUT_MS, parseTimeApi, compensateTimeSample,
   worker ? 'https://clock.example/api/time' : '', WORKER_TIME_TIMEOUT_MS, parseWorkerTime, compensateWorkerSample,
-  { setTimeout: (_fn, delay) => { timeouts.push(delay); return 0 }, setInterval: (fn) => { interval = fn; return 0 }, addEventListener() {}, removeEventListener() {} },
-  { hidden: false, addEventListener() {}, removeEventListener() {} }, { now: () => mono }, async (url) => {
+  { setTimeout: (_fn, delay) => { timeouts.push(delay); return 0 }, setInterval: () => { automaticTriggers.push("interval"); return 0 }, addEventListener: (name) => automaticTriggers.push(name), removeEventListener() {} },
+  { hidden: false, addEventListener: (name) => automaticTriggers.push(name), removeEventListener() {} }, { now: () => mono }, async (url) => {
     requests.push(url)
     const response = queue.shift()
     if (response?.wait) await response.wait
@@ -63,24 +63,20 @@ const harness = (responses, worker = false) => {
     return { ok: response.ok ?? true, headers: new Map(response.age ? [['age', String(response.age)]] : []), json: async () => response.data || (worker ? workerData : data) }
   })()
   const cleanup = effect()
-  return { hook, timeouts, requests, state: () => states[0], advance: (ms) => { mono += ms }, tick: () => interval(), cleanup }
+  return { hook, timeouts, requests, state: () => states[0], advance: (ms) => { mono += ms }, automaticTriggers, cleanup }
 }
 
-test('selects the fastest sample and retains it through outages, then expires after 15 minutes', async () => {
-  const clock = harness([{ duration: 1000 }, { duration: 300 }, { duration: 500 }])
+test('initial sync makes exactly three requests, registers no automatic resync and keeps running beyond 15 minutes', async () => {
+  const clock = harness([{ duration: 1000 }, { duration: 300 }, { duration: 500 }], true)
   await setImmediate()
   assert.equal(clock.state().status, 'synced')
   assert.equal(clock.state().roundTripMs, 300)
-  assert.equal(clock.hook.now(), parseTimeApi(data) + 650)
-  clock.tick()
-  await setImmediate()
-  assert.equal(clock.state().status, 'holdover')
-  assert.ok(clock.hook.now() > parseTimeApi(data))
-  clock.advance(15 * 60000)
-  assert.equal(clock.hook.now(), null)
-  clock.tick()
-  await setImmediate()
-  assert.equal(clock.state().status, 'error')
+  assert.equal(clock.requests.length, 3)
+  assert.deepEqual(clock.automaticTriggers, [])
+  const initial = clock.hook.now()
+  clock.advance(24 * 60 * 60000)
+  assert.equal(clock.hook.now(), initial + 24 * 60 * 60000)
+  assert.equal(clock.requests.length, 3)
   clock.cleanup()
 })
 test('initial outage never substitutes device time; cancelled requests cannot publish a sample', async () => {
