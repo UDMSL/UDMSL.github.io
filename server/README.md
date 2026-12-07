@@ -1,6 +1,6 @@
 # NTP 시간 중계 서버
 
-> 현재 시험 시계 화면은 TimeAPI.io에 직접 연결합니다. 아래 서버는 NTP 비교·진단용이며 페이지 실행에 필요하지 않습니다. [실측 결과](time-comparison.md)
+> 현재 시험 시계 화면은 Cloudflare Worker 서버 시각에 직접 연결합니다. [Worker 설정 및 측정](../worker/README.md)을 참고하세요. 아래 서버는 NTP 비교·진단용이며 페이지 실행에 필요하지 않습니다. [실측 결과](time-comparison.md)
 
 Node.js 서버가 지정된 NTP 서버에 UDP 123으로 질의하고 JSON으로 전달합니다. GitHub Pages는 웹 화면을 계속 제공하며, 이 프로그램만 별도 PC 또는 VM에서 실행합니다. 서버 부분은 Node.js 내장 모듈만 사용하므로 추가 npm 설치가 필요하지 않습니다.
 
@@ -30,9 +30,9 @@ GET http://127.0.0.1:3100/api/time?server=ntp.kriss.re.kr
 1. 계속 켜 두는 PC나 VM에 Node.js 24와 `server/`, `src/data/timeServers.json`을 배치합니다.
 2. 프로세스를 서비스 관리자로 실행하고 HTTPS reverse proxy 또는 터널로 `/api/time`만 공개합니다. 기본 수신 주소는 `127.0.0.1`입니다. 호스팅이 요구하는 경우 `HOST=0.0.0.0`을 지정합니다.
 3. `ALLOWED_ORIGIN=https://udmsl.github.io`를 사용합니다. 기본값도 같습니다. 포트는 `PORT`로 지정하며 기본값은 3100입니다.
-4. 이 서버를 화면에 사용하려면 클라이언트의 응답 파싱·요청 방식을 중계 API 규격으로 다시 연결해야 합니다. 현재 TimeAPI.io 클라이언트에는 엔드포인트 환경 변수 전환 기능이 없습니다.
+4. 이 서버를 화면에 사용하려면 클라이언트의 응답 파싱·요청 방식을 중계 API 규격으로 다시 연결해야 합니다. 이 NTP 중계 API는 Worker 시간 API와 응답 형식이 다르므로 그대로 대체 연결하지 않습니다.
 
-GitHub에 코드를 올리는 것만으로 이 Node.js 서버가 배포되지는 않습니다. 현재 TimeAPI.io 화면은 별도 서버 없이 GitHub Pages에서 동작합니다.
+GitHub에 코드를 올리는 것만으로 이 Node.js 서버가 배포되지는 않습니다. 현재 화면은 GitHub Pages에서 호스팅하며 시간 API만 별도의 무료 Worker에서 실행합니다.
 
 Docker는 프로젝트 루트에서 빌드합니다.
 

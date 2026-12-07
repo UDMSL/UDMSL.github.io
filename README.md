@@ -64,3 +64,14 @@ F11 또는 전체 화면 버튼으로 진입하면 설정·하단 정보를 숨�
 ## 웹 관리 화면
 
 코딩 없이 구성원·논문·갤러리·뉴스를 수정하는 화면은 `/#/admin`입니다. 로컬에서 시험 편집, 초안 저장·백업, 이미지 업로드 및 내용 미리보기를 사용할 수 있습니다. GitHub 저장 권한이 있는 담당자가 연결 키로 연결하고 변경 검토 후 게시하면 단일 커밋으로 저장되고 기존 Actions로 자동 배포됩니다. 연결 키는 메모리에만 보관합니다. 자세한 사용법은 [콘텐츠 관리 안내](CONTENT-MANAGEMENT.md)를 참고하세요.
+
+
+## Cloudflare 시간 API
+
+시험 시계는 `.env.production`의 `VITE_TIME_WORKER_URL`에 설정된 Cloudflare Worker 시각을 사용합니다. `worker/index.mjs`는 외부 호출 없이 UTC 밀리초 타임스탬프만 반환합니다. 클라이언트는 서버 처리 시간을 뺀 왕복 지연의 절반을 보정하고 3개 표본 중 네트워크 지연이 가장 작은 것을 선택합니다. Worker 응답 실패 시 다른 출처나 기기 시각으로 자동 전환하지 않습니다.
+
+- `npm run time:worker:dev`: 로컬 시간 API (8787)
+- `npm run time:worker:check`: 배포 없는 번들 검증
+- `npm run time:worker:deploy`: 인증된 Cloudflare 계정에 API 배포
+
+API 주소·인증·한계·실측 결과는 [Worker 안내](worker/README.md)를 참고하세요. GitHub Pages 자동 배포는 홈페이지를 배포하며 Worker 코드 변경은 Wrangler 명령으로 별도 배포합니다. `.wrangler/`, `.dev.vars*`, `*.local`은 저장소에서 제외됩니다. 운영 API URL은 공개 정보이며 토큰을 포함하지 않습니다.

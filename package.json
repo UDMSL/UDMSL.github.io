@@ -14,22 +14,25 @@
     "test": "node --test scripts/*.test.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
-    "predeploy": "npm run build",   
+    "predeploy": "npm run build",
     "deploy": "gh-pages -d dist",
-    "webp": "bash scripts/convert-webp.sh"
+    "webp": "bash scripts/convert-webp.sh",
+    "time:worker:dev": "wrangler dev --config worker/wrangler.jsonc --port 8787",
+    "time:worker:check": "wrangler deploy --config worker/wrangler.jsonc --dry-run",
+    "time:worker:deploy": "wrangler deploy --config worker/wrangler.jsonc"
   },
   "dependencies": {
     "lucide-react": "^0.554.0",
-    "react-router-dom": "^7.1.5",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.1.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^5.1.1",
     "@typescript-eslint/parser": "^8.21.0",
+    "@vitejs/plugin-react": "^5.1.1",
     "autoprefixer": "^10.4.22",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
@@ -39,7 +42,8 @@
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.6.3",
-    "vite": "npm:rolldown-vite@7.2.5"
+    "vite": "npm:rolldown-vite@7.2.5",
+    "wrangler": "^4.171.0"
   },
   "overrides": {
     "vite": "npm:rolldown-vite@7.2.5"

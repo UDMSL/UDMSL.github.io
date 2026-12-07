@@ -227,7 +227,7 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
       <header className="exam-clock-toolbar">
         <div className="exam-clock-brand"><span className="exam-clock-status" /><h1>시험 시계</h1>{preview && <span className="exam-clock-preview-label">PREVIEW</span>}</div>
         <div className="exam-clock-controls">
-          <span className="exam-clock-source">TimeAPI.io</span>
+          <span className="exam-clock-source">{networkTime.source}</span>
           <button className="exam-clock-motion-button" onClick={networkTime.resync} disabled={networkTime.state.status === 'syncing'}>재동기화</button>
           <div className="exam-clock-toggle" role="group" aria-label="디지털 시계 시간 형식">
             <button aria-pressed={!settings.use24Hour} onClick={() => setSettings({ ...settings, use24Hour: false })}>12H</button>
@@ -254,8 +254,8 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
         </section>
       </div>
       <footer className="exam-clock-footer" aria-live="polite"><span>
-        {networkTime.state.status === 'syncing' ? 'TimeAPI.io 동기화 중…' :
-          networkTime.state.status === 'synced' ? `TimeAPI.io 기준 · 동기화 완료 · 왕복 ${Math.round(networkTime.state.roundTripMs || 0)} ms (정확도 수치 아님)` : networkTime.state.message}
+        {networkTime.state.status === 'syncing' ? `${networkTime.source} 동기화 중…` :
+          networkTime.state.status === 'synced' ? `${networkTime.source} 기준 · 동기화 완료 · 왕복 ${Math.round(networkTime.state.roundTripMs || 0)} ms (정확도 수치 아님)` : networkTime.state.message}
       </span></footer>
       {(networkTime.state.status === 'error' || networkTime.state.status === 'holdover') &&
         <div className="exam-clock-sync-warning" role="status">{networkTime.state.message}</div>}

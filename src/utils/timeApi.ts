@@ -21,7 +21,7 @@ export const parseTimeApi = (data: unknown): number => {
   return epoch
 }
 
-export type TimeSample = { serverTimeMs: number; monoMs: number; roundTripMs: number }
+export type TimeSample = { serverTimeMs: number; monoMs: number; roundTripMs: number; networkDelayMs?: number }
 export const compensateTimeSample = (epoch: number, sent: number, received: number): TimeSample => {
   const roundTripMs = received - sent
   if (!Number.isFinite(epoch) || !Number.isFinite(roundTripMs) || roundTripMs < 0 || roundTripMs > TIME_API_TIMEOUT_MS) {

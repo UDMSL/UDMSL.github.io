@@ -23,3 +23,7 @@ dist-clock-preview
 *.njsproj
 *.sln
 *.sw?
+
+# Cloudflare local cache and secrets
+.wrangler/
+.dev.vars*

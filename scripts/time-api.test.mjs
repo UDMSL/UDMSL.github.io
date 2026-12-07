@@ -8,6 +8,11 @@ import ts from 'typescript'
 const source = await readFile(new URL('../src/utils/timeApi.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } })
 const { TIME_API_TIMEOUT_MS, parseTimeApi, compensateTimeSample } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+const workerSource = await readFile(new URL('../src/utils/workerTime.ts', import.meta.url), 'utf8')
+const workerJs = ts.transpileModule(workerSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+const { WORKER_TIME_TIMEOUT_MS, parseWorkerTime, compensateWorkerSample } = await import(`data:text/javascript;base64,${Buffer.from(workerJs).toString('base64')}`)
+const workerEpoch = Date.UTC(2026, 11, 7, 8, 0, 0)
+const workerData = { source: 'cloudflare-worker', timeZone: 'UTC', receivedTimeMs: workerEpoch, sentTimeMs: workerEpoch }
 const data = { year: 2026, month: 10, day: 23, hour: 7, minute: 30, seconds: 37, milliSeconds: 669, dateTime: '2026-10-23T07:30:37.6695197', timeZone: 'UTC' }
 
 test('offsetless UTC and submillisecond decimals parse independently of device timezone', () => {
@@ -31,9 +36,9 @@ test('half RTT correction stays anchored to monotonic receive time', () => {
 
 const hookSource = await readFile(new URL('../src/hooks/useNetworkTime.ts', import.meta.url), 'utf8')
 const hookJs = ts.transpileModule(hookSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const createHook = new Function('useCallback', 'useEffect', 'useRef', 'useState', 'TIME_API_URL', 'TIME_API_TIMEOUT_MS', 'parseTimeApi', 'compensateTimeSample', 'window', 'document', 'performance', 'fetch',
+const createHook = new Function('useCallback', 'useEffect', 'useRef', 'useState', 'TIME_API_URL', 'TIME_API_TIMEOUT_MS', 'parseTimeApi', 'compensateTimeSample', 'WORKER_TIME_API_URL', 'WORKER_TIME_TIMEOUT_MS', 'parseWorkerTime', 'compensateWorkerSample', 'window', 'document', 'performance', 'fetch',
   hookJs.replace(/^import .*$/gm, '').replace('export const useNetworkTime', 'const useNetworkTime') + '\nreturn useNetworkTime')
-const harness = (responses) => {
+const harness = (responses, worker = false) => {
   let mono = 1000
   let effect
   let interval
@@ -41,21 +46,24 @@ const harness = (responses) => {
   const states = []
   const queue = [...responses]
   const timeouts = []
+  const requests = []
   const hook = createHook((fn) => fn, (fn) => { effect = fn }, (value) => ({ current: value }), (initial) => {
     const index = stateIndex++
     states[index] = initial
     return [initial, (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next }]
   }, 'https://timeapi.io/test', TIME_API_TIMEOUT_MS, parseTimeApi, compensateTimeSample,
+  worker ? 'https://clock.example/api/time' : '', WORKER_TIME_TIMEOUT_MS, parseWorkerTime, compensateWorkerSample,
   { setTimeout: (_fn, delay) => { timeouts.push(delay); return 0 }, setInterval: (fn) => { interval = fn; return 0 }, addEventListener() {}, removeEventListener() {} },
-  { hidden: false, addEventListener() {}, removeEventListener() {} }, { now: () => mono }, async () => {
+  { hidden: false, addEventListener() {}, removeEventListener() {} }, { now: () => mono }, async (url) => {
+    requests.push(url)
     const response = queue.shift()
     if (response?.wait) await response.wait
     mono += response?.duration || 10
     if (!response || response.error) throw new Error('offline')
-    return { ok: true, headers: new Map(), json: async () => data }
+    return { ok: response.ok ?? true, headers: new Map(response.age ? [['age', String(response.age)]] : []), json: async () => response.data || (worker ? workerData : data) }
   })()
   const cleanup = effect()
-  return { hook, timeouts, state: () => states[0], advance: (ms) => { mono += ms }, tick: () => interval(), cleanup }
+  return { hook, timeouts, requests, state: () => states[0], advance: (ms) => { mono += ms }, tick: () => interval(), cleanup }
 }
 
 test('selects the fastest sample and retains it through outages, then expires after 15 minutes', async () => {
@@ -108,4 +116,47 @@ test('starts from the first valid sample without waiting for the remaining reque
     assert.equal(clock.state().status, 'synced')
     assert.ok(clock.hook.now() !== null)
   } finally { clock.cleanup(); release(); await setImmediate() }
+})
+
+
+test('Worker timestamps are validated independently of the device clock', () => {
+  assert.deepEqual(parseWorkerTime(workerData), { receivedTimeMs: workerEpoch, sentTimeMs: workerEpoch })
+  for (const invalid of [null, {}, { ...workerData, source: 'other' }, { ...workerData, timeZone: 'Asia/Seoul' },
+    { ...workerData, receivedTimeMs: '123' }, { ...workerData, sentTimeMs: workerEpoch - 1 },
+    { ...workerData, sentTimeMs: workerEpoch + 3001 }, { ...workerData, receivedTimeMs: NaN },
+    { ...workerData, receivedTimeMs: 0 }, { ...workerData, sentTimeMs: Date.UTC(2101, 0, 1) }]) assert.throws(() => parseWorkerTime(invalid))
+})
+
+test('Worker delay correction removes server processing before taking half the network RTT', () => {
+  const timestamps = parseWorkerTime({ ...workerData, sentTimeMs: workerEpoch + 20 })
+  assert.deepEqual(compensateWorkerSample(timestamps, 1000, 1120), {
+    serverTimeMs: workerEpoch + 70, monoMs: 1120, roundTripMs: 120, networkDelayMs: 100,
+  })
+  for (const received of [999, 1010, 4001, Infinity, NaN]) assert.throws(() => compensateWorkerSample(timestamps, 1000, received))
+})
+
+test('Worker hook uses the configured endpoint, fast timeout and lowest network-delay sample', async () => {
+  const clock = harness([
+    { duration: 800, data: { ...workerData, sentTimeMs: workerEpoch + 700 } },
+    { duration: 200 }, { duration: 300 },
+  ], true)
+  await setImmediate()
+  try {
+    assert.equal(clock.hook.source, 'Cloudflare Worker')
+    assert.equal(clock.state().status, 'synced')
+    assert.equal(clock.state().roundTripMs, 800)
+    assert.ok(clock.requests.every(url => url === 'https://clock.example/api/time'))
+    assert.equal(clock.timeouts[0], 3000)
+    assert.equal(clock.hook.now(), workerEpoch + 1250)
+  } finally { clock.cleanup() }
+})
+
+test('Worker failures and cached samples never silently use TimeAPI or the device clock', async () => {
+  const clock = harness([{ ok: false }, { age: 10 }, { data: { ...workerData, source: 'other' } }], true)
+  await setImmediate()
+  try {
+    assert.equal(clock.state().status, 'error')
+    assert.equal(clock.hook.now(), null)
+    assert.ok(clock.requests.every(url => url === 'https://clock.example/api/time'))
+  } finally { clock.cleanup() }
 })

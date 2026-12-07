@@ -16,7 +16,7 @@ const filePatterns = tsParser ? ['**/*.{js,mjs,jsx,ts,tsx}'] : ['**/*.{js,mjs,js
 const ignoredPatterns = tsParser ? [] : ['**/*.ts', '**/*.tsx']
 
 export default defineConfig([
-  globalIgnores(['dist', 'dist-clock-preview']),
+  globalIgnores(['dist', 'dist-clock-preview', '**/.wrangler/**']),
   {
     files: filePatterns,
     ignores: ignoredPatterns,
