@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AlignLeft, AlignRight, Expand, Minimize, Eye, EyeOff } from 'lucide-react'
 import { clockTime, minuteLightOpacity, secondOrbitAngle } from '../utils/clock'
 import './ExamClock.css'
@@ -21,7 +21,7 @@ const readSettings = (): Settings => {
   } catch { return defaults }
 }
 
-const LightHourClock = ({ use24Hour, animateSeconds, now }: { use24Hour: boolean; animateSeconds: boolean; now: () => number | null }) => {
+const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: boolean; animateSeconds: boolean; now: () => number | null }) => {
   const lightsRef = useRef<SVGGElement>(null)
   const hoursRef = useRef<SVGGElement>(null)
   const glowId = useId()
@@ -117,7 +117,7 @@ const LightHourClock = ({ use24Hour, animateSeconds, now }: { use24Hour: boolean
       </div>
     </div>
   )
-}
+})
 
 const ExamClock = ({ preview = false }: { preview?: boolean }) => {
   const [settings, setSettings] = useState(readSettings)
@@ -215,6 +215,15 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
     }
   }, [])
 
+  const [leftWidth, setLeftWidth] = useState(50)
+  const workspaceRef = useRef<HTMLDivElement>(null)
+  const drag = useRef({ left: 0, width: 0, handle: 0, percent: 50, frame: 0 })
+  useEffect(() => {
+    const pending = drag.current
+    return () => cancelAnimationFrame(pending.frame)
+  }, [])
+  const resizeSplit = (percent: number) => setLeftWidth(Math.min(75, Math.max(25, percent)))
+
   const toggleFullscreen = async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen()
@@ -243,7 +252,35 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
         </div>
       </header>
       {focused && !fullscreen && <button className="exam-clock-restore" onClick={() => setFocused(false)} aria-label="설정 표시"><Eye size={18} /> 설정 표시</button>}
-      <div className={`exam-clock-workspace clock-on-${settings.side}`}>
+      <div ref={workspaceRef} className={`exam-clock-workspace clock-on-${settings.side}`}
+        style={{ '--left-share': `${leftWidth}fr`, '--right-share': `${100 - leftWidth}fr` } as CSSProperties}>
+        <div className="exam-clock-divider" role="separator" aria-label="시계와 메모 너비 조절"
+          aria-orientation="vertical" tabIndex={0} aria-valuemin={25} aria-valuemax={75} aria-valuenow={Math.round(leftWidth)}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || !event.isPrimary) return
+            const bounds = workspaceRef.current?.getBoundingClientRect()
+            if (!bounds) return
+            const handle = event.currentTarget.offsetWidth
+            if (bounds.width <= handle) return
+            Object.assign(drag.current, { left: bounds.left, width: bounds.width - handle, handle })
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+            const pending = drag.current
+            pending.percent = (event.clientX - pending.left - pending.handle / 2) / pending.width * 100
+            if (pending.frame) return
+            pending.frame = requestAnimationFrame(() => {
+              pending.frame = 0
+              resizeSplit(pending.percent)
+            })
+          }}
+          onKeyDown={(event) => {
+            const adjustments = { ArrowLeft: leftWidth - 2, ArrowRight: leftWidth + 2, Home: 25, End: 75 }
+            if (!Object.prototype.hasOwnProperty.call(adjustments, event.key)) return
+            event.preventDefault()
+            resizeSplit(adjustments[event.key as keyof typeof adjustments])
+          }} />
         <section className="exam-clock-panel" aria-label="시계"><LightHourClock use24Hour={settings.use24Hour} animateSeconds={settings.animateSeconds} now={networkTime.now} /></section>
         <section className="exam-clock-notes" aria-label="시험 안내 메모">
           <label htmlFor="exam-note" className="exam-clock-note-label">MEMO</label>
