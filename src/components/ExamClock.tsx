@@ -35,7 +35,6 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: bo
     let previousHour = -1
     const lights = lightsRef.current?.querySelectorAll('line')
     const hours = hoursRef.current?.querySelectorAll('text')
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const update = () => {
       const serverNow = now()
       if (serverNow === null) {
@@ -53,9 +52,8 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: bo
       secondRef.current?.setAttribute('visibility', 'visible')
       // The explicit user control takes precedence over the system motion setting.
       secondRef.current?.setAttribute('transform', `rotate(${secondOrbitAngle(currentDate, !animateSeconds)} 200 200)`)
-      const sway = reducedMotion.matches ? 0 : Math.sin(serverNow * Math.PI * 2 / 9000) * 0.08
       lights?.forEach((light, index) => {
-        light.setAttribute('opacity', minuteLightOpacity(time.minuteProgress, index, sway).toFixed(4))
+        light.setAttribute('opacity', String(minuteLightOpacity(time.minuteProgress, index)))
       })
       if (time.hour !== previousHour) {
         hours?.forEach((hour, index) => hour.setAttribute('data-active', String(time.hour === index + 1)))
@@ -286,7 +284,7 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
       </div>
       <footer className="exam-clock-footer" aria-live="polite"><span>
         {networkTime.state.status === 'syncing' ? `${networkTime.source} 동기화 중…` :
-          networkTime.state.status === 'synced' ? `${networkTime.source} 기준 · 동기화 완료 · 왕복 ${Math.round(networkTime.state.roundTripMs || 0)} ms (정확도 수치 아님)` : networkTime.state.message}
+          networkTime.state.status === 'synced' ? `${networkTime.source} 기준 · 동기화 완료 · ${networkTime.state.details}` : networkTime.state.message}
       </span></footer>
       {(networkTime.state.status === 'error' || networkTime.state.status === 'holdover') &&
         <div className="exam-clock-sync-warning" role="status">{networkTime.state.message}</div>}

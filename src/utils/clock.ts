@@ -26,10 +26,9 @@ export const secondOrbitAngle = (date: Date, reducedMotion = false): number => {
   return target + startOffset + (endOffset - startOffset) * eased
 }
 
-// Each minute softly fills one dash. Sway affects only the fading edge,
-// so completed minutes stay lit and the actual minute boundary stays accurate.
-export const minuteLightOpacity = (progress: number, index: number, sway = 0): number => {
-  const fraction = Math.max(0, Math.min(1, progress - index))
-  const eased = fraction * fraction * (3 - 2 * fraction)
-  return Math.max(0, Math.min(1, eased + sway * Math.sin(Math.PI * fraction)))
+// The 12 o'clock dash completes the ring during minute 59.
+export const minuteLightOpacity = (progress: number, index: number): number => {
+  const targetMinute = index === 0 ? 60 : index
+  const fraction = Math.max(0, Math.min(1, progress - (targetMinute - 1)))
+  return Math.expm1(2 * fraction) / Math.expm1(2)
 }

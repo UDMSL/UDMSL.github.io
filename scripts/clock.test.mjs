@@ -62,22 +62,24 @@ test('second marker crosses twelve clockwise and skips wobble for reduced motion
   assert.equal(secondOrbitAngle(new Date(2026, 9, 21, 12, 0, 10, 0), true), 60)
 })
 
-test('elapsed minute dashes remain lit while future minutes remain dark', () => {
-  assert.equal(minuteLightOpacity(30.5, 29), 1)
-  assert.equal(minuteLightOpacity(30.5, 30), 0.5)
-  assert.equal(minuteLightOpacity(30.5, 31), 0)
-  assert.equal(minuteLightOpacity(0, 0), 0)
-  assert.equal(minuteLightOpacity(60, 59), 1)
+test('the dash beside 4 brightens during minute 19 and reaches full brightness at 20:00', () => {
+  const opacityAt = (minute, second, dash, ms = 0) =>
+    minuteLightOpacity(clockTime(new Date(2026, 11, 9, 10, minute, second, ms), true).minuteProgress, dash)
+
+  assert.equal(opacityAt(19, 0, 20), 0)
+  const halfway = opacityAt(19, 30, 20)
+  assert.ok(halfway > 0.26 && halfway < 0.28)
+  assert.ok(opacityAt(19, 45, 20) - halfway > halfway - opacityAt(19, 15, 20))
+  assert.ok(opacityAt(19, 59, 20, 999) < 1)
+  assert.equal(opacityAt(20, 0, 20), 1)
+  assert.equal(opacityAt(19, 30, 19), 1)
+  assert.equal(opacityAt(19, 30, 21), 0)
 })
 
-test('sway varies the leading glow without altering completed minute boundaries', () => {
-  for (const sway of [-0.08, 0, 0.08]) {
-    assert.equal(minuteLightOpacity(30.5, 29, sway), 1)
-    assert.equal(minuteLightOpacity(30.5, 31, sway), 0)
-    for (let fraction = 0; fraction <= 1; fraction += 0.01) {
-      const opacity = minuteLightOpacity(30 + fraction, 30, sway)
-      assert.ok(opacity >= 0 && opacity <= 1)
-    }
+test('the dash at twelve fills in the last minute and the ring resets at the hour', () => {
+  assert.equal(minuteLightOpacity(59.5, 0), minuteLightOpacity(19.5, 20))
+  assert.equal(minuteLightOpacity(59.5, 59), 1)
+  for (let dash = 0; dash < 60; dash++) {
+    assert.equal(minuteLightOpacity(0, dash), 0)
   }
-  assert.ok(minuteLightOpacity(30.5, 30, 0.08) > minuteLightOpacity(30.5, 30, -0.08))
 })

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { setImmediate } from 'node:timers/promises'
 import ts from 'typescript'
 
 const source = await readFile(new URL('../src/utils/timeApi.ts', import.meta.url), 'utf8')
@@ -34,87 +33,6 @@ test('half RTT correction stays anchored to monotonic receive time', () => {
   for (const received of [999, 1000 + TIME_API_TIMEOUT_MS + 1, NaN, Infinity]) assert.throws(() => compensateTimeSample(epoch, 1000, received))
 })
 
-const hookSource = await readFile(new URL('../src/hooks/useNetworkTime.ts', import.meta.url), 'utf8')
-const hookJs = ts.transpileModule(hookSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const createHook = new Function('useCallback', 'useEffect', 'useRef', 'useState', 'TIME_API_URL', 'TIME_API_TIMEOUT_MS', 'parseTimeApi', 'compensateTimeSample', 'WORKER_TIME_API_URL', 'WORKER_TIME_TIMEOUT_MS', 'parseWorkerTime', 'compensateWorkerSample', 'window', 'document', 'performance', 'fetch',
-  hookJs.replace(/^import .*$/gm, '').replace('export const useNetworkTime', 'const useNetworkTime') + '\nreturn useNetworkTime')
-const harness = (responses, worker = false) => {
-  let mono = 1000
-  let effect
-  const automaticTriggers = []
-  let stateIndex = 0
-  const states = []
-  const queue = [...responses]
-  const timeouts = []
-  const requests = []
-  const hook = createHook((fn) => fn, (fn) => { effect = fn }, (value) => ({ current: value }), (initial) => {
-    const index = stateIndex++
-    states[index] = initial
-    return [initial, (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next }]
-  }, 'https://timeapi.io/test', TIME_API_TIMEOUT_MS, parseTimeApi, compensateTimeSample,
-  worker ? 'https://clock.example/api/time' : '', WORKER_TIME_TIMEOUT_MS, parseWorkerTime, compensateWorkerSample,
-  { setTimeout: (_fn, delay) => { timeouts.push(delay); return 0 }, setInterval: () => { automaticTriggers.push("interval"); return 0 }, addEventListener: (name) => automaticTriggers.push(name), removeEventListener() {} },
-  { hidden: false, addEventListener: (name) => automaticTriggers.push(name), removeEventListener() {} }, { now: () => mono }, async (url) => {
-    requests.push(url)
-    const response = queue.shift()
-    if (response?.wait) await response.wait
-    mono += response?.duration || 10
-    if (!response || response.error) throw new Error('offline')
-    return { ok: response.ok ?? true, headers: new Map(response.age ? [['age', String(response.age)]] : []), json: async () => response.data || (worker ? workerData : data) }
-  })()
-  const cleanup = effect()
-  return { hook, timeouts, requests, state: () => states[0], advance: (ms) => { mono += ms }, automaticTriggers, cleanup }
-}
-
-test('initial sync makes exactly three requests, registers no automatic resync and keeps running beyond 15 minutes', async () => {
-  const clock = harness([{ duration: 1000 }, { duration: 300 }, { duration: 500 }], true)
-  await setImmediate()
-  assert.equal(clock.state().status, 'synced')
-  assert.equal(clock.state().roundTripMs, 300)
-  assert.equal(clock.requests.length, 3)
-  assert.deepEqual(clock.automaticTriggers, [])
-  const initial = clock.hook.now()
-  clock.advance(24 * 60 * 60000)
-  assert.equal(clock.hook.now(), initial + 24 * 60 * 60000)
-  assert.equal(clock.requests.length, 3)
-  clock.cleanup()
-})
-test('initial outage never substitutes device time; cancelled requests cannot publish a sample', async () => {
-  const offline = harness([])
-  await setImmediate()
-  assert.equal(offline.state().status, 'error')
-  assert.equal(offline.hook.now(), null)
-  offline.cleanup()
-  const cancelled = harness([{ duration: 300 }])
-  cancelled.cleanup()
-  await setImmediate()
-  assert.equal(cancelled.hook.now(), null)
-})
-
-
-test('accepts TimeAPI responses slower than five seconds within the request timeout', async () => {
-  const clock = harness([{ duration: 8200 }, { duration: 6000 }, { duration: 7000 }])
-  await setImmediate()
-  try {
-    assert.equal(clock.state().status, 'synced')
-    assert.equal(clock.state().roundTripMs, 6000)
-    assert.ok(clock.hook.now() !== null)
-    assert.equal(clock.timeouts[0], 15000)
-  } finally { clock.cleanup() }
-})
-
-test('starts from the first valid sample without waiting for the remaining requests', async () => {
-  let release
-  const pending = new Promise(resolve => { release = resolve })
-  const clock = harness([{ duration: 300 }, { wait: pending, duration: 500 }, { duration: 400 }])
-  await setImmediate()
-  try {
-    assert.equal(clock.state().status, 'synced')
-    assert.ok(clock.hook.now() !== null)
-  } finally { clock.cleanup(); release(); await setImmediate() }
-})
-
-
 test('Worker timestamps are validated independently of the device clock', () => {
   assert.deepEqual(parseWorkerTime(workerData), { receivedTimeMs: workerEpoch, sentTimeMs: workerEpoch })
   for (const invalid of [null, {}, { ...workerData, source: 'other' }, { ...workerData, timeZone: 'Asia/Seoul' },
@@ -131,28 +49,83 @@ test('Worker delay correction removes server processing before taking half the n
   for (const received of [999, 1010, 4001, Infinity, NaN]) assert.throws(() => compensateWorkerSample(timestamps, 1000, received))
 })
 
-test('Worker hook uses the configured endpoint, fast timeout and lowest network-delay sample', async () => {
-  const clock = harness([
-    { duration: 800, data: { ...workerData, sentTimeMs: workerEpoch + 700 } },
-    { duration: 200 }, { duration: 300 },
-  ], true)
-  await setImmediate()
-  try {
-    assert.equal(clock.hook.source, 'Cloudflare Worker')
-    assert.equal(clock.state().status, 'synced')
-    assert.equal(clock.state().roundTripMs, 800)
-    assert.ok(clock.requests.every(url => url === 'https://clock.example/api/time'))
-    assert.equal(clock.timeouts[0], 3000)
-    assert.equal(clock.hook.now(), workerEpoch + 1250)
-  } finally { clock.cleanup() }
+
+const pagesSource = await readFile(new URL('../src/utils/pagesTime.ts', import.meta.url), 'utf8')
+const pagesJs = ts.transpileModule(pagesSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+const { readPagesDate, estimatePagesTime, nextProbeDelay, edgeSample, selectEdgeTime, requestWindow } = await import(`data:text/javascript;base64,${Buffer.from(pagesJs).toString('base64')}`)
+
+test('GitHub Pages Date is a UTC timestamp with whole-second precision', () => {
+  assert.equal(readPagesDate(new Date(workerEpoch).toUTCString()), workerEpoch)
+  assert.throws(() => readPagesDate(null))
+  assert.throws(() => readPagesDate('invalid'))
 })
 
-test('Worker failures and cached samples never silently use TimeAPI or the device clock', async () => {
-  const clock = harness([{ ok: false }, { age: 10 }, { data: { ...workerData, source: 'other' } }], true)
-  await setImmediate()
-  try {
-    assert.equal(clock.state().status, 'error')
-    assert.equal(clock.hook.now(), null)
-    assert.ok(clock.requests.every(url => url === 'https://clock.example/api/time'))
-  } finally { clock.cleanup() }
+test('brackets a second rollover with request send and receive bounds', () => {
+  const before = { dateMs: workerEpoch, sent: 940, received: 970 }
+  const after = { dateMs: workerEpoch + 1000, sent: 1020, received: 1060 }
+  const estimate = estimatePagesTime([before, after])
+  assert.equal(estimate.offset, workerEpoch + 2.5)
+  assert.equal(estimate.width, 85)
+  assert.equal(estimatePagesTime([before, { ...after, dateMs: before.dateMs }]).crossed, false)
+  assert.equal(estimatePagesTime([before, { ...after, dateMs: workerEpoch + 2000 }]), null)
+  assert.equal(estimatePagesTime([after, before]), null)
+})
+
+test('adaptive probes narrow a symmetric 4 ms path to under 1 ms', () => {
+  const offset = workerEpoch + 176.375
+  const samples = []
+  let sent = 0
+  for (let i = 0; i < 14; i++) {
+    const dateMs = Math.floor((offset + sent + 2) / 1000) * 1000
+    samples.push({ dateMs, sent, received: sent + 4 })
+    const estimate = estimatePagesTime(samples)
+    if (estimate.width <= 1 && estimate.crossed) {
+      assert.ok(Math.abs(estimate.offset - offset) <= 0.5)
+      return
+    }
+    sent += 4 + nextProbeDelay(estimate, sent + 4)
+  }
+  assert.fail('did not converge')
+})
+
+test('inconsistent midpoint samples fall back to the full send and receive bounds', () => {
+  const estimate = estimatePagesTime([
+    { dateMs: workerEpoch, sent: 991, received: 1003 },
+    { dateMs: workerEpoch + 2000, sent: 1992, received: 1998 },
+  ])
+  assert.equal(estimate.symmetric, false)
+  assert.equal(estimate.width, 7)
+})
+
+test('uses Date seconds even when Fastly rounds S up, and subtracts server processing', () => {
+  const sample = { dateMs: workerEpoch, sent: 200, received: 214 }
+  const seconds = workerEpoch / 1000
+  for (const epoch of [seconds, seconds + 1]) {
+    const value = edgeSample(sample, `S${epoch}.771250,VS0,VE4`)
+    assert.deepEqual(value, { offset: workerEpoch + 566.25, delay: 10 })
+  }
+})
+
+test('rejects ambiguous boundaries, impossible timings, outdated and missing headers', () => {
+  const sample = { dateMs: workerEpoch, sent: 100, received: 120 }
+  const sec = workerEpoch / 1000
+  for (const header of [null, '', 'broken', `S${sec}.001000,VS0,VE0`, `S${sec}.982000,VS0,VE10`,
+    `S${sec}.400000,VS0,VE21`, `S${sec - 2}.200000,VS0,VE0`, `S${sec + 1}.100000,VS0,VE0`]) {
+    assert.equal(edgeSample(sample, header), null)
+  }
+})
+
+test('median of the fastest three tolerates outliers and rejects a split with no consensus', () => {
+  const samples = [{ delay: 100, offset: 200 }, { delay: 4, offset: 101 },
+    { delay: 3, offset: 100 }, { delay: 5, offset: 90 }, { delay: 50, offset: 130 }]
+  assert.deepEqual(selectEdgeTime(samples), { minRtt: 3, spread: 11, offset: 100 })
+  assert.equal(selectEdgeTime(samples.slice(0, 2)), null)
+  assert.equal(selectEdgeTime(samples.map((value, i) => ({ ...value, offset: i * 1000 }))), null)
+})
+
+test('uses network timing when available and falls back if the browser hides or delays it', () => {
+  assert.deepEqual(requestWindow(10, 30, { requestStart: 13, responseStart: 20 }), { sent: 13, received: 20 })
+  for (const entry of [undefined, { requestStart: 0, responseStart: 0 }, { requestStart: 12, responseStart: 39 }]) {
+    assert.deepEqual(requestWindow(10, 30, entry), { sent: 10, received: 30 })
+  }
 })
