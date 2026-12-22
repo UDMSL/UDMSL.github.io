@@ -56,6 +56,10 @@
 .exam-clock-hour-numbers text[data-active='true'] { fill: #ffffff; font-weight: 700; filter: drop-shadow(0 0 2px #ffffff66); }
 .exam-clock-digital { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; width: 70%; }
 .exam-clock-period { position: absolute; bottom: calc(100% + 1.5cqw); left: 0; width: 100%; font-size: 2.5cqw; font-weight: 600; letter-spacing: 2px; color: #ffffff; }
+.exam-clock-remaining { position: absolute; top: calc(100% + 2cqw); left: 0; width: 100%; color: #a0a0a0; font: 600 5.4cqw/1 'SFMono-Regular', Consolas, monospace; font-variant-numeric: tabular-nums; }
+.exam-clock-end-controls, .exam-clock-end-controls label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.exam-clock-end-controls label { color: #aaa; font-size: 11px; }
+.exam-clock-end-controls input { height: 42px; padding: 0 8px; color: #f5f5f5; background: #101010; border: 1px solid #252525; border-radius: 9px; font: inherit; }
 .exam-clock-time { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace; font-size: 12.4cqw; font-weight: 600; color: #ffffff; letter-spacing: -1px; font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1; }
 .exam-clock-second-orbit { filter: drop-shadow(0 0 2px #ffffff55); }
 .exam-clock-notes { grid-column: 3; grid-row: 1; position: relative; min-width: 0; min-height: 0; padding-left: clamp(10px, 2vw, 36px); display: flex; flex-direction: column; gap: 28px; }

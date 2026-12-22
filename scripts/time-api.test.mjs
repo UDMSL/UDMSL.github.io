@@ -52,7 +52,7 @@ test('Worker delay correction removes server processing before taking half the n
 
 const pagesSource = await readFile(new URL('../src/utils/pagesTime.ts', import.meta.url), 'utf8')
 const pagesJs = ts.transpileModule(pagesSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { readPagesDate, estimatePagesTime, nextProbeDelay, edgeSample, selectEdgeTime, requestWindow } = await import(`data:text/javascript;base64,${Buffer.from(pagesJs).toString('base64')}`)
+const { readPagesDate, estimatePagesTime, nextProbeDelay, edgeSample, selectEdgeTime, requestWindow, akamaiSample, chooseTime } = await import(`data:text/javascript;base64,${Buffer.from(pagesJs).toString('base64')}`)
 
 test('GitHub Pages Date is a UTC timestamp with whole-second precision', () => {
   assert.equal(readPagesDate(new Date(workerEpoch).toUTCString()), workerEpoch)
@@ -128,4 +128,30 @@ test('uses network timing when available and falls back if the browser hides or 
   for (const entry of [undefined, { requestStart: 0, responseStart: 0 }, { requestStart: 12, responseStart: 39 }]) {
     assert.deepEqual(requestWindow(10, 30, entry), { sent: 10, received: 30 })
   }
+})
+
+test('Akamai milliseconds parse exactly and reject malformed or delayed samples', () => {
+  assert.deepEqual(akamaiSample(`${workerEpoch / 1000}.011\n`, 100, 106), { offset: workerEpoch - 92, delay: 6 })
+  for (const body of ['', '1797926946.11', '<html>', '0000000000.000']) assert.equal(akamaiSample(body, 100, 106), null)
+  assert.equal(akamaiSample(`${workerEpoch / 1000}.011`, 100, 650), null)
+})
+
+test('dual sources choose the fastest on agreement and continue when one is unavailable', () => {
+  const pages = { offset: workerEpoch, minRtt: 5, spread: 0.4 }
+  const akamai = { offset: workerEpoch + 1.5, minRtt: 4, spread: 0.8 }
+  assert.equal(chooseTime(pages, akamai).source, 'akamai')
+  assert.equal(chooseTime(pages, akamai).difference, 1.5)
+  assert.equal(chooseTime(pages, { ...akamai, minRtt: 5 }).source, 'pages')
+  assert.equal(chooseTime(pages, null).source, 'pages')
+  assert.equal(chooseTime(null, akamai).source, 'akamai')
+  assert.equal(chooseTime(null, null), null)
+})
+
+test('dual sources flag conflicts and use the previous stable offset to resolve them', () => {
+  const pages = { offset: workerEpoch, minRtt: 6, spread: 0.4 }
+  const akamai = { offset: workerEpoch + 60, minRtt: 2, spread: 0.3 }
+  assert.equal(chooseTime(pages, akamai).conflict, true)
+  assert.equal(chooseTime(pages, akamai).source, 'pages')
+  assert.equal(chooseTime(pages, akamai, workerEpoch + 58).source, 'akamai')
+  assert.equal(chooseTime(pages, akamai, workerEpoch + 30), null)
 })

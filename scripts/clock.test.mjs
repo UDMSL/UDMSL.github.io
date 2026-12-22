@@ -8,7 +8,7 @@ const source = await readFile(new URL('../src/utils/clock.ts', import.meta.url),
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext },
 })
-const { clockTime, minuteLightOpacity, secondOrbitAngle } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+const { clockTime, minuteLightOpacity, nextEndTime, remainingTime, secondOrbitAngle } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 
 test('midnight and noon use correct 12-hour and 24-hour formats', () => {
   const midnight = new Date(2026, 9, 21, 0, 0, 0, 0)
@@ -68,9 +68,10 @@ test('the dash beside 4 brightens during minute 19 and reaches full brightness a
 
   assert.equal(opacityAt(19, 0, 20), 0)
   const halfway = opacityAt(19, 30, 20)
-  assert.ok(halfway > 0.26 && halfway < 0.28)
+  assert.ok(halfway > 0.21 && halfway < 0.23)
   assert.ok(opacityAt(19, 45, 20) - halfway > halfway - opacityAt(19, 15, 20))
-  assert.ok(opacityAt(19, 59, 20, 999) < 1)
+  assert.ok(Math.abs(opacityAt(19, 59, 20) - 0.8) < 1e-12)
+  assert.equal(opacityAt(19, 59, 20, 999), 0.8)
   assert.equal(opacityAt(20, 0, 20), 1)
   assert.equal(opacityAt(19, 30, 19), 1)
   assert.equal(opacityAt(19, 30, 21), 0)
@@ -82,4 +83,15 @@ test('the dash at twelve fills in the last minute and the ring resets at the hou
   for (let dash = 0; dash < 60; dash++) {
     assert.equal(minuteLightOpacity(0, dash), 0)
   }
+})
+
+test('countdown uses the next occurrence of a local end time and stops at zero', () => {
+  const now = new Date(2026, 11, 9, 23, 59, 58, 250).getTime()
+  const end = nextEndTime(now, '00:00')
+  assert.equal(end, new Date(2026, 11, 10).getTime())
+  assert.equal(remainingTime(now, end), '-00:00:02')
+  assert.equal(remainingTime(end - 1, end), '-00:00:01')
+  assert.equal(remainingTime(end, end), '-00:00:00')
+  assert.equal(remainingTime(end + 1000, end), '-00:00:00')
+  assert.equal(nextEndTime(now, '27:99'), null)
 })

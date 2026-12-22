@@ -1,33 +1,35 @@
 import { type CSSProperties, memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AlignLeft, AlignRight, Expand, Minimize, Eye, EyeOff } from 'lucide-react'
-import { clockTime, minuteLightOpacity, secondOrbitAngle } from '../utils/clock'
+import { clockTime, minuteLightOpacity, nextEndTime, remainingTime, secondOrbitAngle } from '../utils/clock'
 import './ExamClock.css'
 import { useNetworkTime } from '../hooks/useNetworkTime'
 import { fitMemoFontSize } from '../utils/memo'
 
 const STORAGE_KEY = 'udms-exam-clock-preview-v1'
-type Settings = { note: string; side: 'left' | 'right'; use24Hour: boolean; animateSeconds: boolean }
+type Settings = { note: string; side: 'left' | 'right'; use24Hour: boolean; animateSeconds: boolean; endTime: number | null }
 
 const readSettings = (): Settings => {
-  const defaults: Settings = { note: '', side: 'left', use24Hour: true, animateSeconds: true }
+  const defaults: Settings = { note: '', side: 'left', use24Hour: true, animateSeconds: true, endTime: null }
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')
     return {
       note: typeof saved.note === 'string' ? saved.note : defaults.note,
       side: saved.side === 'right' ? 'right' : 'left',
       use24Hour: typeof saved.use24Hour === 'boolean' ? saved.use24Hour : true,
+      endTime: Number.isFinite(saved.endTime) && saved.endTime > 0 ? saved.endTime : null,
       animateSeconds: typeof saved.animateSeconds === 'boolean' ? saved.animateSeconds : true,
     }
   } catch { return defaults }
 }
 
-const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: boolean; animateSeconds: boolean; now: () => number | null }) => {
+const LightHourClock = memo(({ use24Hour, animateSeconds, endTime, now }: { use24Hour: boolean; animateSeconds: boolean; endTime: number | null; now: () => number | null }) => {
   const lightsRef = useRef<SVGGElement>(null)
   const hoursRef = useRef<SVGGElement>(null)
   const glowId = useId()
   const digitalRef = useRef<HTMLSpanElement>(null)
   const secondRef = useRef<SVGGElement>(null)
   const periodRef = useRef<HTMLSpanElement>(null)
+  const remainingRef = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
     let frame = 0
@@ -39,6 +41,7 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: bo
       const serverNow = now()
       if (serverNow === null) {
         if (digitalRef.current) digitalRef.current.textContent = '--:--:--'
+        if (remainingRef.current) remainingRef.current.textContent = ''
         previousDigital = ''
         previousHour = -1
         lights?.forEach((light) => light.setAttribute('opacity', '0'))
@@ -63,12 +66,16 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: bo
         digitalRef.current.textContent = time.digital
         previousDigital = time.digital
       }
-      if (periodRef.current) periodRef.current.textContent = use24Hour ? '24 HOUR' : time.period
+      if (periodRef.current && periodRef.current.textContent !== time.period) periodRef.current.textContent = time.period
+      if (remainingRef.current && endTime !== null) {
+        const remaining = remainingTime(serverNow, endTime)
+        if (remainingRef.current.textContent !== remaining) remainingRef.current.textContent = remaining
+      }
       frame = requestAnimationFrame(update)
     }
     update()
     return () => cancelAnimationFrame(frame)
-  }, [use24Hour, animateSeconds, now])
+  }, [use24Hour, animateSeconds, endTime, now])
 
   return (
     <div className="exam-clock-face" role="img" aria-label="현재 시의 숫자가 빛나고 분의 빛이 시계 방향으로 채워지는 시계. 바깥쪽 작은 원이 매초 이동하며 중앙에 시·분·초를 표시합니다.">
@@ -104,8 +111,9 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: bo
         </g>
       </svg>
       <div className="exam-clock-digital" aria-hidden="true">
-        <span className="exam-clock-period" ref={periodRef} />
+        {!use24Hour && <span className="exam-clock-period" ref={periodRef} />}
         <div className="exam-clock-time"><span ref={digitalRef} /></div>
+        {endTime !== null && <span className="exam-clock-remaining" ref={remainingRef} />}
       </div>
     </div>
   )
@@ -113,7 +121,17 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, now }: { use24Hour: bo
 
 const ExamClock = ({ preview = false }: { preview?: boolean }) => {
   const [settings, setSettings] = useState(readSettings)
+  const [endInput, setEndInput] = useState(() => settings.endTime === null ? '' : clockTime(new Date(settings.endTime), true).digital.slice(0, 5))
   const networkTime = useNetworkTime()
+  const applyEndTime = () => {
+    const now = networkTime.now()
+    if (now === null) {
+      setNotice('시각 동기화 후 종료 시각을 설정해 주세요.')
+      return
+    }
+    const endTime = nextEndTime(now, endInput)
+    if (endTime !== null) setSettings(current => ({ ...current, endTime }))
+  }
   const [focused, setFocused] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [notice, setNotice] = useState('')
@@ -238,6 +256,14 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
             <button aria-label="시계 왼쪽 정렬" title="시계 왼쪽" aria-pressed={settings.side === 'left'} onClick={() => setSettings({ ...settings, side: 'left' })}><AlignLeft size={17} /></button>
             <button aria-label="시계 오른쪽 정렬" title="시계 오른쪽" aria-pressed={settings.side === 'right'} onClick={() => setSettings({ ...settings, side: 'right' })}><AlignRight size={17} /></button>
           </div>
+          <form className="exam-clock-end-controls" onSubmit={(event) => { event.preventDefault(); applyEndTime() }}>
+            <label>종료 시각 <input type="time" value={endInput} required onChange={(event) => setEndInput(event.target.value)} /></label>
+            <button className="exam-clock-motion-button" type="submit">설정</button>
+            {settings.endTime !== null && <button className="exam-clock-motion-button" type="button" onClick={() => {
+              setSettings(current => ({ ...current, endTime: null }))
+              setEndInput('')
+            }}>해제</button>}
+          </form>
           <button className="exam-clock-motion-button" aria-pressed={settings.animateSeconds} onClick={() => setSettings({ ...settings, animateSeconds: !settings.animateSeconds })}>초 반동 {settings.animateSeconds ? 'ON' : 'OFF'}</button>
           <button className="exam-clock-icon-button" aria-label={fullscreen ? '전체 화면 종료' : '전체 화면'} title="전체 화면" onClick={toggleFullscreen}>{fullscreen ? <Minimize size={18} /> : <Expand size={18} />}</button>
           <button className="exam-clock-icon-button" aria-label="집중 모드" title="집중 모드 · Esc로 해제" onClick={() => setFocused(true)}><EyeOff size={18} /></button>
@@ -273,7 +299,7 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
             event.preventDefault()
             resizeSplit(adjustments[event.key as keyof typeof adjustments])
           }} />
-        <section className="exam-clock-panel" aria-label="시계"><LightHourClock use24Hour={settings.use24Hour} animateSeconds={settings.animateSeconds} now={networkTime.now} /></section>
+        <section className="exam-clock-panel" aria-label="시계"><LightHourClock use24Hour={settings.use24Hour} animateSeconds={settings.animateSeconds} endTime={settings.endTime} now={networkTime.now} /></section>
         <section className="exam-clock-notes" aria-label="시험 안내 메모">
           <label htmlFor="exam-note" className="exam-clock-note-label">MEMO</label>
           <div ref={noteAreaRef} className="exam-clock-note-editor">

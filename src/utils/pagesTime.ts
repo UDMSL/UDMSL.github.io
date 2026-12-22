@@ -53,7 +53,7 @@ export function updateTimingBias(bias: number, target: number, sample: PagesTime
   return Math.max(-5, Math.min(12, bias + Math.max(-2, Math.min(2, error * 0.6))))
 }
 
-type EdgeSample = { offset: number; delay: number }
+export type EdgeSample = { offset: number; delay: number }
 
 export function edgeSample(sample: PagesTimeSample, timer: string | null): EdgeSample | null {
   const match = /^S(\d{10})\.(\d{6}),VS0,VE(\d+)$/.exec(timer ?? '')
@@ -89,4 +89,37 @@ export function requestWindow(sent: number, received: number, entry?: Performanc
     return { sent: entry.requestStart, received: entry.responseStart }
   }
   return { sent, received }
+}
+
+export function akamaiSample(body: string, sent: number, received: number): EdgeSample | null {
+  const match = /^(\d{10})\.(\d{3})$/.exec(body.trim())
+  if (!match) return null
+  const epoch = Number(match[1]) * 1000 + Number(match[2])
+  const delay = received - sent
+  if (epoch < Date.UTC(2020, 0) || epoch >= Date.UTC(2101, 0) ||
+      !Number.isFinite(delay) || delay < 0 || delay > 500) return null
+  return { offset: epoch - (sent + received) / 2, delay }
+}
+
+export type TimeSource = 'pages' | 'akamai'
+type PreciseTime = NonNullable<ReturnType<typeof selectEdgeTime>>
+
+export function chooseTime(pages: PreciseTime | null, akamai: PreciseTime | null, expected?: number) {
+  if (!pages && !akamai) return null
+  const difference = pages && akamai ? Math.abs(pages.offset - akamai.offset) : null
+  const conflict = difference !== null && difference > 25
+  let source: TimeSource = pages ? 'pages' : 'akamai'
+  if (pages && akamai) {
+    if (conflict) {
+      const pagesNear = expected !== undefined && Math.abs(pages.offset - expected) <= 25
+      const akamaiNear = expected !== undefined && Math.abs(akamai.offset - expected) <= 25
+      if (akamaiNear && !pagesNear) source = 'akamai'
+      if (!pagesNear && !akamaiNear && expected !== undefined) return null
+      if (expected === undefined && pages.spread > 25 && akamai.spread <= 25) source = 'akamai'
+    } else if (akamai.minRtt < pages.minRtt) {
+      source = 'akamai'
+    }
+  }
+  const estimate = source === 'pages' ? pages : akamai
+  return estimate && { ...estimate, source, difference, conflict }
 }

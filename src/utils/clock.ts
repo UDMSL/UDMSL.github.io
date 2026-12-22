@@ -1,8 +1,9 @@
+const pad = (value: number) => String(value).padStart(2, '0')
+
 export const clockTime = (date: Date, use24Hour: boolean) => {
   const hours = date.getHours()
   const seconds = date.getSeconds() + date.getMilliseconds() / 1000
   const minutes = date.getMinutes() + seconds / 60
-  const pad = (value: number, digits = 2) => String(value).padStart(digits, '0')
   return {
     digital: `${pad(use24Hour ? hours : hours % 12 || 12)}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`,
     period: hours < 12 ? 'AM' : 'PM',
@@ -29,6 +30,22 @@ export const secondOrbitAngle = (date: Date, reducedMotion = false): number => {
 // The 12 o'clock dash completes the ring during minute 59.
 export const minuteLightOpacity = (progress: number, index: number): number => {
   const targetMinute = index === 0 ? 60 : index
-  const fraction = Math.max(0, Math.min(1, progress - (targetMinute - 1)))
-  return Math.expm1(2 * fraction) / Math.expm1(2)
+  const elapsed = progress - (targetMinute - 1)
+  if (elapsed >= 1) return 1
+  const fraction = Math.max(0, Math.min(1, elapsed * (60 / 59)))
+  return 0.8 * Math.expm1(2 * fraction) / Math.expm1(2)
+}
+
+export function nextEndTime(now: number, time: string): number | null {
+  if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) return null
+  const [hours, minutes] = time.split(':').map(Number)
+  const end = new Date(now)
+  end.setHours(hours, minutes, 0, 0)
+  if (end.getTime() < now) end.setDate(end.getDate() + 1)
+  return end.getTime()
+}
+
+export function remainingTime(now: number, end: number): string {
+  const seconds = Math.max(0, Math.ceil((end - now) / 1000))
+  return `-${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
 }
