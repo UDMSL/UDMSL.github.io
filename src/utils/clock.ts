@@ -27,15 +27,6 @@ export const secondOrbitAngle = (date: Date, reducedMotion = false): number => {
   return target + startOffset + (endOffset - startOffset) * eased
 }
 
-// The 12 o'clock dash completes the ring during minute 59.
-export const minuteLightOpacity = (progress: number, index: number): number => {
-  const targetMinute = index === 0 ? 60 : index
-  const elapsed = progress - (targetMinute - 1)
-  if (elapsed >= 1) return 1
-  const fraction = Math.max(0, Math.min(1, elapsed * (60 / 59)))
-  return 0.8 * Math.expm1(2 * fraction) / Math.expm1(2)
-}
-
 export function nextEndTime(now: number, time: string): number | null {
   if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) return null
   const [hours, minutes] = time.split(':').map(Number)

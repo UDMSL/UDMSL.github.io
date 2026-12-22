@@ -15,11 +15,11 @@
 }
 .exam-clock-page button { font: inherit; cursor: pointer; }
 .site-shell.exam-clock-layout[data-palette] { background: #000000; }
+.site-shell.exam-clock-layout[data-palette]:has(.exam-clock-page[data-clock-mode='projector-light']) { background: #ffffff; }
 .exam-clock-layout .exam-clock-page { height: calc(100dvh - 64px); min-height: calc(100svh - 64px); }
 .exam-clock-layout:has(.exam-clock-page.is-fullscreen) > nav { display: none; }
 .exam-clock-layout .exam-clock-page.is-fullscreen { height: 100dvh; min-height: 100svh; }
-.exam-clock-page button:focus-visible,
-.exam-clock-page textarea:focus-visible { outline: 2px solid #a7e8cd; outline-offset: 5px; }
+.exam-clock-page :is(button, select, input, textarea, .exam-clock-divider):focus-visible { outline: 2px solid #a7e8cd; outline-offset: 5px; }
 .exam-clock-toolbar {
   min-height: 100px;
   display: flex;
@@ -96,3 +96,58 @@
   .exam-clock-notes, .clock-on-right .exam-clock-notes { grid-column: 1; grid-row: 2; border: 0; border-top: 1px solid #202020; padding: 24px 0 0; height: 380px; gap: 20px; }
   .exam-clock-footer { flex-wrap: wrap; padding: 18px 0; gap: 10px; }
 }
+
+.exam-clock-hour-numbers text[data-active='true'] { animation: exam-clock-hour-light 1.2s ease-out; }
+@keyframes exam-clock-hour-light {
+  from { fill: #a5c5ee; filter: drop-shadow(0 0 1px #a5c5ee66); }
+  to { fill: #fff; filter: drop-shadow(0 0 2px #ffffff66); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .exam-clock-hour-numbers text { transition: none; }
+  .exam-clock-hour-numbers text[data-active='true'] { animation: none; }
+}
+
+.exam-clock-mode { display: flex; align-items: center; gap: 6px; color: #aaa; font-size: 11px; }
+.exam-clock-mode select { min-height: 42px; padding: 0 8px; border: 1px solid #252525; border-radius: 9px; background: #101010; color: #f5f5f5; font: inherit; }
+
+.exam-clock-page[data-clock-mode^='projector-'] {
+  --clock-ring: #666;
+  --clock-inner-ring: transparent;
+}
+.exam-clock-page[data-clock-mode^='projector-'] .exam-clock-time { font-weight: 700; }
+.exam-clock-page[data-clock-mode^='projector-'] .exam-clock-remaining { color: var(--clock-secondary, #d0d0d0); }
+.exam-clock-page[data-clock-mode^='projector-'] .exam-clock-hour-numbers text {
+  fill: var(--clock-secondary, #aaa); transition: none;
+}
+.exam-clock-page[data-clock-mode^='projector-'] .exam-clock-hour-numbers text[data-active='true'] {
+  fill: var(--clock-foreground, #fff); filter: none; animation: none;
+}
+.exam-clock-page[data-clock-mode^='projector-'] .exam-clock-second-orbit { filter: none; }
+
+.exam-clock-page[data-clock-mode='projector-light'] {
+  --clock-bg: #fff;
+  --clock-ring: #18181b;
+  --clock-foreground: #09090b;
+  --clock-secondary: #41434a;
+  --clock-second: #09090b;
+  color-scheme: light;
+  color: var(--clock-foreground);
+}
+[data-clock-mode='projector-light'] :is(.exam-clock-time, .exam-clock-period, .exam-clock-notes textarea) {
+  color: var(--clock-foreground);
+}
+[data-clock-mode='projector-light'] .exam-clock-notes textarea { caret-color: var(--clock-foreground); }
+[data-clock-mode='projector-light'] :is(.exam-clock-note-label, .exam-clock-mode, .exam-clock-source, .exam-clock-footer, .exam-clock-end-controls label) {
+  color: var(--clock-secondary);
+}
+[data-clock-mode='projector-light'] :is(.exam-clock-toolbar, .exam-clock-footer, .exam-clock-notes) { border-color: #b4b9c2; }
+[data-clock-mode='projector-light'] .exam-clock-divider::before { background: #818590; }
+[data-clock-mode='projector-light'] :is(.exam-clock-mode select, .exam-clock-motion-button, .exam-clock-icon-button, .exam-clock-toggle, .exam-clock-end-controls input, .exam-clock-restore) {
+  color: var(--clock-foreground); background: #f4f5f7; border-color: #a2a7b1;
+}
+[data-clock-mode='projector-light'] .exam-clock-toggle button { color: var(--clock-foreground); }
+[data-clock-mode='projector-light'] :is(.exam-clock-toggle button, .exam-clock-motion-button)[aria-pressed='true'] {
+  color: #fff; background: #202127; border-color: #202127;
+}
+[data-clock-mode='projector-light'] .exam-clock-status { background: #c3202b; box-shadow: none; }
+[data-clock-mode='projector-light'] :is(button, select, input, textarea, .exam-clock-divider):focus-visible { outline-color: var(--clock-foreground); }

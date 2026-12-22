@@ -1,31 +1,46 @@
 import { type CSSProperties, memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AlignLeft, AlignRight, Expand, Minimize, Eye, EyeOff } from 'lucide-react'
-import { clockTime, minuteLightOpacity, nextEndTime, remainingTime, secondOrbitAngle } from '../utils/clock'
+import { clockTime, nextEndTime, remainingTime, secondOrbitAngle } from '../utils/clock'
+import {
+  computePerceptualMinuteStyle, minuteTickState, MINUTE_IDLE_COLOR,
+  MINUTE_IDLE_WIDTH, MINUTE_PEAK_STYLE, CLOCK_MODE_LABELS,
+  PROJECTOR_TICKS, projectorMinuteStyle, projectorFillPath, type ClockMode,
+} from '../utils/perceptualMinuteLight'
 import './ExamClock.css'
 import { useNetworkTime } from '../hooks/useNetworkTime'
 import { fitMemoFontSize } from '../utils/memo'
 
 const STORAGE_KEY = 'udms-exam-clock-preview-v1'
-type Settings = { note: string; side: 'left' | 'right'; use24Hour: boolean; animateSeconds: boolean; endTime: number | null }
+type Settings = { note: string; side: 'left' | 'right'; use24Hour: boolean; animateSeconds: boolean; endTime: number | null; mode: ClockMode }
 
 const readSettings = (): Settings => {
-  const defaults: Settings = { note: '', side: 'left', use24Hour: true, animateSeconds: true, endTime: null }
+  const defaults: Settings = { note: '', side: 'left', use24Hour: true, animateSeconds: true, endTime: null, mode: 'display' }
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')
     return {
       note: typeof saved.note === 'string' ? saved.note : defaults.note,
       side: saved.side === 'right' ? 'right' : 'left',
       use24Hour: typeof saved.use24Hour === 'boolean' ? saved.use24Hour : true,
+      mode: saved.mode === 'projector-light' || saved.mode === 'projector-dark' ? saved.mode : 'display',
       endTime: Number.isFinite(saved.endTime) && saved.endTime > 0 ? saved.endTime : null,
       animateSeconds: typeof saved.animateSeconds === 'boolean' ? saved.animateSeconds : true,
     }
   } catch { return defaults }
 }
 
-const LightHourClock = memo(({ use24Hour, animateSeconds, endTime, now }: { use24Hour: boolean; animateSeconds: boolean; endTime: number | null; now: () => number | null }) => {
+const LightHourClock = memo(({ use24Hour, animateSeconds, endTime, mode, now }: { use24Hour: boolean; animateSeconds: boolean; endTime: number | null; mode: ClockMode; now: () => number | null }) => {
   const lightsRef = useRef<SVGGElement>(null)
   const hoursRef = useRef<SVGGElement>(null)
   const glowId = useId()
+  const wickClipId = useId()
+  const projectorClipRef = useRef<SVGRectElement>(null)
+  const completedHalosRef = useRef<SVGGElement>(null)
+  const minuteHaloRef = useRef<SVGLineElement>(null)
+  const projectorWickRef = useRef<SVGPathElement>(null)
+  const projectorTrackRef = useRef<SVGLineElement>(null)
+  const projector = mode === 'display' ? null : PROJECTOR_TICKS[mode]
+  const idleColor = projector?.idle ?? MINUTE_IDLE_COLOR
+  const idleWidth = projector?.idleWidth ?? MINUTE_IDLE_WIDTH
   const digitalRef = useRef<HTMLSpanElement>(null)
   const secondRef = useRef<SVGGElement>(null)
   const periodRef = useRef<HTMLSpanElement>(null)
@@ -35,7 +50,13 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, endTime, now }: { use2
     let frame = 0
     let previousDigital = ''
     let previousHour = -1
+    let previousMinute = -1
+    let previousMinuteKey: number | undefined
+    let handoffStart: number | undefined
+    let outgoingTick: SVGLineElement | undefined
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const lights = lightsRef.current?.querySelectorAll('line')
+    const completedHalos = completedHalosRef.current?.querySelectorAll('line')
     const hours = hoursRef.current?.querySelectorAll('text')
     const update = () => {
       const serverNow = now()
@@ -44,20 +65,112 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, endTime, now }: { use2
         if (remainingRef.current) remainingRef.current.textContent = ''
         previousDigital = ''
         previousHour = -1
-        lights?.forEach((light) => light.setAttribute('opacity', '0'))
-        hours?.forEach((hour) => hour.setAttribute('data-active', 'false'))
+        if (previousMinute !== -1) {
+          lights?.forEach(light => {
+            light.removeAttribute('visibility')
+            light.setAttribute('y2', Number(light.dataset.index) % 5 === 0 ? '30' : '27')
+            light.setAttribute('stroke', idleColor)
+            light.setAttribute('stroke-width', String(idleWidth))
+          })
+          completedHalos?.forEach(halo => halo.setAttribute('visibility', 'hidden'))
+          hours?.forEach(hour => hour.setAttribute('data-active', 'false'))
+          outgoingTick = undefined
+          previousMinuteKey = undefined
+          handoffStart = undefined
+          previousMinute = -1
+        }
+        minuteHaloRef.current?.setAttribute('opacity', '0')
+        projectorTrackRef.current?.setAttribute('visibility', 'hidden')
+        projectorWickRef.current?.setAttribute('visibility', 'hidden')
         secondRef.current?.setAttribute('visibility', 'hidden')
         frame = requestAnimationFrame(update)
         return
       }
       const currentDate = new Date(serverNow)
       const time = clockTime(currentDate, use24Hour)
+      const minute = currentDate.getMinutes()
+      const minuteKey = Math.floor(serverNow / 60_000)
+      const active = (minute + 1) % 60
+      const motion = !reducedMotion.matches
       secondRef.current?.setAttribute('visibility', 'visible')
       // The explicit user control takes precedence over the system motion setting.
       secondRef.current?.setAttribute('transform', `rotate(${secondOrbitAngle(currentDate, !animateSeconds)} 200 200)`)
-      lights?.forEach((light, index) => {
-        light.setAttribute('opacity', String(minuteLightOpacity(time.minuteProgress, index)))
-      })
+      const halo = minuteHaloRef.current
+      if (minuteKey !== previousMinuteKey) {
+        lights?.forEach((light, index) => {
+          const done = minuteTickState(minute, index) === 'done'
+          light.setAttribute('y2', index % 5 === 0 ? '30' : '27')
+          light.setAttribute('stroke', done ? (projector?.done ?? MINUTE_PEAK_STYLE.color) : idleColor)
+          light.setAttribute('stroke-width', String(done ? (projector?.doneWidth ?? MINUTE_PEAK_STYLE.width) : idleWidth))
+          completedHalos?.[index]?.setAttribute('visibility', done ? 'visible' : 'hidden')
+        })
+        const angle = `rotate(${active * 6} 200 200)`
+        halo?.setAttribute('y2', active % 5 === 0 ? '30' : '27')
+        halo?.setAttribute('transform', angle)
+        const track = projectorTrackRef.current
+        if (track && projector) {
+          lights?.[active]?.setAttribute('visibility', 'hidden')
+          lights?.forEach((light, index) => {
+            if (index !== active) light.removeAttribute('visibility')
+          })
+          const nextMinute = previousMinuteKey !== undefined && minuteKey === previousMinuteKey + 1
+          handoffStart = nextMinute ? performance.now() : undefined
+          outgoingTick = handoffStart !== undefined ? lights?.[minute] : undefined
+          track.setAttribute('transform', angle)
+          track.setAttribute('visibility', 'visible')
+          projectorWickRef.current?.setAttribute('transform', angle)
+          projectorWickRef.current?.setAttribute('visibility', 'visible')
+        }
+        previousMinute = minute
+        previousMinuteKey = minuteKey
+      }
+      const seconds = currentDate.getSeconds() + currentDate.getMilliseconds() / 1000
+      if (!projector) {
+        const style = computePerceptualMinuteStyle(seconds, motion)
+        lights?.[active]?.setAttribute('stroke', style.color)
+        lights?.[active]?.setAttribute('stroke-width', style.width.toFixed(2))
+        halo?.setAttribute('stroke', style.color)
+        halo?.setAttribute('stroke-width', style.haloWidth.toFixed(2))
+        halo?.setAttribute('opacity', style.haloOpacity.toFixed(3))
+      } else {
+        const palette = projector
+        const handoffSeconds = handoffStart !== undefined ? (performance.now() - handoffStart) / 1000 : undefined
+        const { fill, transition, width } = projectorMinuteStyle(seconds, handoffSeconds)
+        const track = projectorTrackRef.current
+        const wick = projectorWickRef.current
+        const baseEnd = active % 5 === 0 ? 30 : 27
+        const trackEnd = baseEnd + 7 * transition
+        const progressColor = transition === 1 ? palette.active :
+          `color-mix(in oklab, ${palette.idle}, ${palette.active} ${transition * 100}%)`
+        track?.setAttribute('y2', String(trackEnd))
+        const trackWidth = palette.idleWidth + (width - palette.idleWidth) * transition
+        track?.setAttribute('stroke-width', String(trackWidth))
+        wick?.setAttribute('fill', progressColor)
+        const cap = trackWidth / 2
+        const outerStart = 17 - cap
+        const outerEnd = trackEnd + cap
+        const clip = projectorClipRef.current
+        clip?.setAttribute('x', String(200 - cap))
+        clip?.setAttribute('y', String(outerStart))
+        clip?.setAttribute('width', String(trackWidth))
+        clip?.setAttribute('height', String(outerEnd - outerStart))
+        clip?.setAttribute('rx', String(cap))
+        wick?.setAttribute('d', projectorFillPath(outerStart, outerEnd, trackWidth, fill))
+        wick?.setAttribute('visibility', fill > 0 ? 'visible' : 'hidden')
+        if (outgoingTick) {
+          const end = minute % 5 === 0 ? 30 : 27
+          const finalColor = minute === 0 ? palette.idle : palette.done
+          const finalWidth = minute === 0 ? palette.idleWidth : palette.doneWidth
+          outgoingTick.setAttribute('y2', String(end + 7 * (1 - transition)))
+          outgoingTick.setAttribute('stroke-width', String(5.2 + (finalWidth - 5.2) * transition))
+          outgoingTick.setAttribute('stroke', transition === 1 ? finalColor :
+            `color-mix(in oklab, ${palette.active}, ${finalColor} ${transition * 100}%)`)
+          if (transition === 1) {
+            outgoingTick = undefined
+            handoffStart = undefined
+          }
+        }
+      }
       if (time.hour !== previousHour) {
         hours?.forEach((hour, index) => hour.setAttribute('data-active', String(time.hour === index + 1)))
         previousHour = time.hour
@@ -75,29 +188,43 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, endTime, now }: { use2
     }
     update()
     return () => cancelAnimationFrame(frame)
-  }, [use24Hour, animateSeconds, endTime, now])
+  }, [use24Hour, animateSeconds, endTime, mode, now, projector, idleColor, idleWidth])
 
   return (
     <div className="exam-clock-face" role="img" aria-label="현재 시의 숫자가 빛나고 분의 빛이 시계 방향으로 채워지는 시계. 바깥쪽 작은 원이 매초 이동하며 중앙에 시·분·초를 표시합니다.">
       <svg viewBox="0 0 400 400" aria-hidden="true">
-        <defs>
-          <filter id={glowId} x="-30%" y="-30%" width="160%" height="160%" colorInterpolationFilters="sRGB">
-            <feGaussianBlur stdDeviation="0.8" />
-            <feMerge><feMergeNode /><feMergeNode in="SourceGraphic" /></feMerge>
+        {!projector && <defs>
+          <filter id={glowId} filterUnits="userSpaceOnUse" x="185" y="2" width="30" height="44"
+            colorInterpolationFilters="sRGB">
+            <feGaussianBlur stdDeviation="1.7" />
           </filter>
-        </defs>
-        <circle cx="200" cy="200" r="195" fill="#000000" stroke="#333333" strokeWidth="1" />
-        <circle cx="200" cy="200" r="191" fill="none" stroke="#181818" />
-        {Array.from({ length: 60 }, (_, i) => (
-          <line key={i} x1="200" y1="17" x2="200" y2={i % 5 === 0 ? 30 : 27}
-            transform={`rotate(${i * 6} 200 200)`} stroke="#484848" strokeWidth="1.7" strokeLinecap="round" />
-        ))}
-        <g ref={lightsRef} filter={`url(#${glowId})`}>
+        </defs>}
+        <circle cx="200" cy="200" r="195" fill="var(--clock-bg)" stroke="var(--clock-ring, #333333)" strokeWidth="1" />
+        <circle cx="200" cy="200" r="191" fill="none" stroke="var(--clock-inner-ring, #181818)" />
+        {!projector && <>
+        <g ref={completedHalosRef} aria-hidden="true">
           {Array.from({ length: 60 }, (_, i) => (
             <line key={i} x1="200" y1="17" x2="200" y2={i % 5 === 0 ? 30 : 27}
-              transform={`rotate(${i * 6} 200 200)`} stroke="#ffffff" opacity="0" strokeWidth="2.5" strokeLinecap="round" />
+              transform={`rotate(${i * 6} 200 200)`} stroke={MINUTE_PEAK_STYLE.color}
+              strokeWidth={MINUTE_PEAK_STYLE.haloWidth.toFixed(2)} opacity={MINUTE_PEAK_STYLE.haloOpacity.toFixed(3)}
+              strokeLinecap="round" visibility="hidden" filter={`url(#${glowId})`} />
           ))}
         </g>
+        <line ref={minuteHaloRef} x1="200" y1="17" x2="200" y2="30" stroke={MINUTE_IDLE_COLOR}
+          strokeLinecap="round" opacity="0" filter={`url(#${glowId})`} />
+        </>}
+        <g ref={lightsRef}>
+          {Array.from({ length: 60 }, (_, i) => (
+            <line key={i} data-index={i} x1="200" y1="17" x2="200" y2={i % 5 === 0 ? 30 : 27}
+              transform={`rotate(${i * 6} 200 200)`} stroke={idleColor} strokeWidth={idleWidth} strokeLinecap="round" />
+          ))}
+        </g>
+        {projector && <>
+          <defs><clipPath id={wickClipId}><rect ref={projectorClipRef} /></clipPath></defs>
+          <line ref={projectorTrackRef} x1="200" y1="17" x2="200" y2="34" stroke={projector.idle}
+            strokeWidth="5.2" strokeLinecap="round" visibility="hidden" />
+          <path ref={projectorWickRef} clipPath={`url(#${wickClipId})`} visibility="hidden" />
+        </>}
         <g ref={hoursRef} className="exam-clock-hour-numbers">
           {Array.from({ length: 12 }, (_, i) => {
             const hour = i + 1
@@ -107,7 +234,7 @@ const LightHourClock = memo(({ use24Hour, animateSeconds, endTime, now }: { use2
           })}
         </g>
         <g ref={secondRef} className="exam-clock-second-orbit">
-          <circle cx="200" cy="-7" r="3.2" fill="#ffffff" />
+          <circle cx="200" cy="-7" r={projector ? 4.2 : 3.2} fill="var(--clock-second, #ffffff)" />
         </g>
       </svg>
       <div className="exam-clock-digital" aria-hidden="true">
@@ -130,7 +257,10 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
       return
     }
     const endTime = nextEndTime(now, endInput)
-    if (endTime !== null) setSettings(current => ({ ...current, endTime }))
+    if (endTime !== null) {
+      setSettings(current => ({ ...current, endTime }))
+      setNotice('')
+    }
   }
   const [focused, setFocused] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
@@ -242,10 +372,19 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
   }
 
   return (
-    <section aria-label="시험 시계" className={`exam-clock-page ${focused || fullscreen ? 'is-focused' : ''} ${fullscreen ? 'is-fullscreen' : ''}`}>
+    <section aria-label="시험 시계" data-clock-mode={settings.mode} className={`exam-clock-page ${focused || fullscreen ? 'is-focused' : ''} ${fullscreen ? 'is-fullscreen' : ''}`}>
       <header className="exam-clock-toolbar">
         <div className="exam-clock-brand"><span className="exam-clock-status" /><h1>시험 시계</h1>{preview && <span className="exam-clock-preview-label">PREVIEW</span>}</div>
         <div className="exam-clock-controls">
+          <label className="exam-clock-mode">
+            화면 모드
+            <select value={settings.mode ?? 'display'} onChange={event => {
+              const mode = event.currentTarget.value as ClockMode
+              setSettings(current => ({ ...current, mode }))
+            }}>
+              {Object.entries(CLOCK_MODE_LABELS).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+            </select>
+          </label>
           <span className="exam-clock-source">{networkTime.source}</span>
           <button className="exam-clock-motion-button" onClick={networkTime.resync} disabled={networkTime.state.status === 'syncing'}>재동기화</button>
           <div className="exam-clock-toggle" role="group" aria-label="디지털 시계 시간 형식">
@@ -299,7 +438,7 @@ const ExamClock = ({ preview = false }: { preview?: boolean }) => {
             event.preventDefault()
             resizeSplit(adjustments[event.key as keyof typeof adjustments])
           }} />
-        <section className="exam-clock-panel" aria-label="시계"><LightHourClock use24Hour={settings.use24Hour} animateSeconds={settings.animateSeconds} endTime={settings.endTime} now={networkTime.now} /></section>
+        <section className="exam-clock-panel" aria-label="시계"><LightHourClock key={settings.mode} mode={settings.mode} use24Hour={settings.use24Hour} animateSeconds={settings.animateSeconds} endTime={settings.endTime} now={networkTime.now} /></section>
         <section className="exam-clock-notes" aria-label="시험 안내 메모">
           <label htmlFor="exam-note" className="exam-clock-note-label">MEMO</label>
           <div ref={noteAreaRef} className="exam-clock-note-editor">
